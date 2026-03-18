@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black"/>
+<meta name="apple-mobile-web-app-title" content="Prodüksiyon"/>
+<meta name="theme-color" content="#0f0f0d"/>
+<title>Prodüksiyon</title>
+<link rel="manifest" href="manifest.json"/>
+<link rel="apple-touch-icon" href="icon.png"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=IBM+Plex+Mono:wght@300;400;500&display=swap" rel="stylesheet"/>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+html,body,#root{height:100%;background:#0f0f0d;}
+body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent;}
+::-webkit-scrollbar{width:3px;}
+::-webkit-scrollbar-track{background:#0f0f0d;}
+::-webkit-scrollbar-thumb{background:#3a3a36;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useCallback } = React;
+
+// ─── HELPERS ────────────────────────────────────────────────────────────────
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2); }
+function tl(n) { return new Intl.NumberFormat("tr-TR",{style:"currency",currency:"TRY",minimumFractionDigits:0}).format(n||0); }
+function fmtDate(s) { if(!s)return"—"; const d=new Date(s); return d.toLocaleDateString("tr-TR",{day:"2-digit",month:"short",year:"numeric"}); }
+function fmtShort(s) { if(!s)return""; const d=new Date(s); return d.toLocaleDateString("tr-TR",{day:"2-digit",month:"short"}); }
+function todayStr() { return new Date().toISOString().split("T")[0]; }
+function daysUntil(s) { if(!s)return null; return Math.ceil((new Date(s)-new Date(todayStr()))/86400000); }
+function monthKey(s) { return s?s.slice(0,7):""; }
+function currentMonth() { return todayStr().slice(0,7); }
+
+const DURUM_LABELS = ["Planlandı","Çekildi","Kurgu","Teslim Edildi","Ödendi"];
+const DURUM_COLORS = {"Planlandı":"#6b7280","Çekildi":"#d97706","Kurgu":"#7c3aed","Teslim Edildi":"#2563eb","Ödendi":"#16a34a"};
+
+const SEED = {
+  ajanslar:[
+    {id:"aj1",ad:"A-Kreatif",renk:"#c8b89a"},
+    {id:"aj2",ad:"FLC Creatif",renk:"#8a9a8a"},
+  ],
+  musteriler:[
+    {id:"m1",ajansId:"aj1",ad:"Diş Kliniği 1"},
+    {id:"m2",ajansId:"aj1",ad:"Diş Kliniği 2"},
+    {id:"m3",ajansId:"aj1",ad:"Diş Kliniği 3"},
+    {id:"m4",ajansId:"aj1",ad:"Anaokulu 1"},
+    {id:"m5",ajansId:"aj1",ad:"Anaokulu 2"},
+    {id:"m6",ajansId:"aj2",ad:"Vakıf"},
+    {id:"m7",ajansId:"aj2",ad:"Spor Şirketi"},
+    {id:"m8",ajansId:"aj2",ad:"Telekomünikasyon Şirketi"},
+  ],
+  cekimler:[],
+  fiksGiderler:[
+    {id:"fg1",ad:"Adobe Creative Cloud",tutar:1200},
+    {id:"fg2",ad:"Telefon Faturası",tutar:400},
+  ],
+  giderler:[],
+};
+
+function getApiUrl() {
+  try { return localStorage.getItem("prodapp-api-url") || null; } catch{ return null; }
+}
+function setApiUrl(url) {
+  try { localStorage.setItem("prodapp-api-url", url); } catch{}
+}
+
+async function loadData() {
+  const url = getApiUrl();
+  if (url) {
+    try {
+      const r = await fetch(url);
+      const text = await r.text();
+      const parsed = JSON.parse(text);
+      if (parsed && parsed.cekimler) return parsed;
+    } catch{}
+  }
+  try { const r=localStorage.getItem("prodapp-v3"); if(r)return JSON.parse(r); } catch{}
+  return SEED;
+}
+
+async function saveData(d) {
+  try { localStorage.setItem("prodapp-v3",JSON.stringify(d)); } catch{}
+  const url = getApiUrl();
+  if (url) {
+    try {
+      await fetch(url, { method: "POST", body: JSON.stringify(d) });
+    } catch{}
+  }
+}
+
+// ─── THEME ──────────────────────────────────────────────────────────────────
+const G = {
+  bg:"#0f0f0d", surface:"#181815", surface2:"#1f1f1c",
+  border:"#2a2a26", border2:"#333330",
+  text:"#e8e4db", muted:"#7a7770", faint:"#3a3a36",
+  cream:"#c8b89a", creamDim:"#8a7a68", white:"#f5f2ec",
+};
+
+const CSS = `
+input,select,textarea{background:${G.surface2};border:1px solid ${G.border2};color:${G.text};font-family:'IBM Plex Mono',monospace;font-size:13px;padding:9px 12px;width:100%;outline:none;transition:border-color .15s;-webkit-appearance:none;border-radius:0;}
+input:focus,select:focus,textarea:focus{border-color:${G.cream};}
+select option{background:${G.surface2};}
+.btn{border:none;font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:.06em;cursor:pointer;padding:9px 18px;transition:all .15s;border-radius:0;-webkit-tap-highlight-color:transparent;}
+.btn-cream{background:${G.cream};color:#0f0f0d;}.btn-cream:hover,.btn-cream:active{background:${G.white};}
+.btn-ghost{background:none;border:1px solid ${G.border2};color:${G.muted};}.btn-ghost:hover,.btn-ghost:active{border-color:${G.cream};color:${G.cream};}
+.btn-sm{padding:5px 12px;font-size:10px;}
+.btn-del{background:none;border:none;color:${G.faint};font-size:18px;cursor:pointer;line-height:1;transition:color .15s;padding:0 4px;-webkit-tap-highlight-color:transparent;}.btn-del:hover,.btn-del:active{color:#ef4444;}
+.nav-btn{background:none;border:none;color:${G.muted};font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:.1em;text-transform:uppercase;cursor:pointer;padding:12px 14px;border-bottom:2px solid transparent;transition:all .2s;white-space:nowrap;-webkit-tap-highlight-color:transparent;}
+.nav-btn.on{color:${G.cream};border-bottom-color:${G.cream};}.nav-btn:hover{color:${G.text};}
+.card{background:${G.surface};border:1px solid ${G.border};padding:20px;}
+.tag{display:inline-block;font-family:'IBM Plex Mono',monospace;font-size:10px;letter-spacing:.06em;padding:2px 8px;border:1px solid;}
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.88);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:flex;align-items:flex-end;justify-content:center;z-index:200;padding:0;}
+@media(min-width:600px){.overlay{align-items:center;padding:16px;}}
+.modal{background:${G.surface};border:1px solid ${G.border2};width:100%;max-width:560px;max-height:92vh;overflow-y:auto;padding:24px;padding-bottom:calc(24px + env(safe-area-inset-bottom));border-radius:12px 12px 0 0;}
+@media(min-width:600px){.modal{border-radius:0;padding-bottom:24px;}}
+.modal-lg{max-width:680px;}
+.toast{position:fixed;bottom:calc(80px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:${G.cream};color:#0f0f0d;font-family:'IBM Plex Mono',monospace;font-size:12px;font-weight:500;padding:10px 20px;z-index:300;animation:slideUp .2s ease;border-radius:4px;white-space:nowrap;}
+@keyframes slideUp{from{opacity:0;transform:translateX(-50%) translateY(8px);}to{opacity:1;transform:translateX(-50%) translateY(0);}}
+.row{display:flex;align-items:center;justify-content:space-between;padding:13px 0;border-bottom:1px solid ${G.border};}
+.row:last-child{border-bottom:none;}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;}
+.sec{font-family:'IBM Plex Mono',monospace;font-size:10px;color:${G.muted};letter-spacing:.12em;text-transform:uppercase;margin-bottom:12px;}
+.cal-day{min-height:60px;background:${G.surface2};border:1px solid ${G.border};padding:5px;cursor:pointer;transition:border-color .15s;}
+.cal-day:active{border-color:${G.creamDim};}.cal-day.tod{border-color:${G.cream};}.cal-day.dim{opacity:.3;}
+.dot{width:6px;height:6px;border-radius:50%;display:inline-block;margin:1px;}
+.pf{font-family:'Playfair Display',serif;}
+@media(max-width:480px){.grid2,.grid3{grid-template-columns:1fr!important;}.nav-btn{padding:10px 8px;font-size:10px;letter-spacing:.06em;}}
+`;
+
+// ─── APP ─────────────────────────────────────────────────────────────────────
+function App() {
+  const [data, setData] = useState(null);
+  useEffect(() => { loadData().then(d => setData(d)); }, []);
+  const [tab, setTab] = useState("dashboard");
+  const [modal, setModal] = useState(null);
+  const [form, setForm] = useState({});
+  const [toast, setToast] = useState(null);
+  const [calMonth, setCalMonth] = useState(new Date());
+  const [selected, setSelected] = useState(null);
+
+  const [setupUrl, setSetupUrl] = useState("");
+  const [showSetup, setShowSetup] = useState(!getApiUrl());
+
+  function saveSetup() {
+    if (!setupUrl.trim()) return;
+    setApiUrl(setupUrl.trim());
+    setShowSetup(false);
+    loadData().then(d => setData(d));
+  }
+
+  if (showSetup) return (
+    <div style={{minHeight:"100vh",minHeight:"100dvh",background:G.bg,display:"flex",alignItems:"center",justifyContent:"center",padding:24,fontFamily:"'IBM Plex Mono',monospace"}}>
+      <div style={{width:"100%",maxWidth:440,background:G.surface,border:"1px solid "+G.border2,padding:32}}>
+        <div style={{fontFamily:"'Playfair Display',serif",fontSize:22,fontWeight:600,color:G.white,marginBottom:8}}>Kurulum<span style={{color:G.cream}}>.</span></div>
+        <div style={{fontSize:12,color:G.muted,marginBottom:24,lineHeight:1.6}}>Google Apps Script URL'nizi girin. Bu bilgi sadece bu cihazda saklanır.</div>
+        <div style={{fontSize:9,color:G.muted,letterSpacing:".1em",marginBottom:6}}>APPS SCRIPT URL</div>
+        <input type="text" placeholder="https://script.google.com/macros/s/..." value={setupUrl} onChange={e=>setSetupUrl(e.target.value)} style={{marginBottom:16}}/>
+        <button className="btn btn-cream" style={{width:"100%"}} onClick={saveSetup}>Bağlan ve Başla</button>
+      </div>
+    </div>
+  );
+
+  if (!data) return <div style={{background:G.bg,minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",color:G.muted,fontFamily:"IBM Plex Mono",fontSize:13}}>Yükleniyor…</div>;
+
+  function upd(nd) { setData(nd); saveData(nd); }
+  function showToast(m) { setToast(m); setTimeout(()=>setToast(null),2500); }
+  function openModal(type, payload={}) { setForm({date:todayStr(),...payload}); setModal(type); }
+  function closeModal() { setModal(null); setForm({}); }
+  function fld(k,v) { setForm(f=>({...f,[k]:v})); }
+
+  function getMusteriAd(id) { return data.musteriler.find(m=>m.id===id)?.ad||"—"; }
+  function getAjans(id) { return data.ajanslar.find(a=>a.id===id); }
+  function getAjansAd(id) { return getAjans(id)?.ad||"—"; }
+  function getAjansRenk(id) { return getAjans(id)?.renk||G.muted; }
+  function getMusteriAjansId(mid) { return data.musteriler.find(m=>m.id===mid)?.ajansId; }
+
+  // Stats
+  const thisMonth = currentMonth();
+  const thisCek = data.cekimler.filter(c=>monthKey(c.date)===thisMonth);
+  const totalCiroAy = thisCek.reduce((s,c)=>s+(c.ucret||0),0);
+  const odenenAy = thisCek.filter(c=>c.durum==="Ödendi").reduce((s,c)=>s+(c.ucret||0),0);
+  const bekleyenAy = totalCiroAy - odenenAy;
+  const totalFiks = data.fiksGiderler.reduce((s,g)=>s+(g.tutar||0),0);
+  const totalGiderAy = data.giderler.filter(g=>monthKey(g.date)===thisMonth).reduce((s,g)=>s+(g.tutar||0),0);
+  const netAy = odenenAy - totalFiks - totalGiderAy;
+
+  const upcomingCekimler = data.cekimler.filter(c=>c.date>=todayStr()&&c.durum==="Planlandı").sort((a,b)=>a.date.localeCompare(b.date)).slice(0,6);
+  const bekleyenOdeme = data.cekimler.filter(c=>["Teslim Edildi","Çekildi","Kurgu"].includes(c.durum)&&c.ucret>0).sort((a,b)=>a.date.localeCompare(b.date));
+
+  // Actions
+  function saveCekim() {
+    if(!form.musteriId||!form.date||!form.ucret)return;
+    const entry={id:uid(),durum:"Planlandı",...form,ucret:parseFloat(form.ucret)};
+    if(form._edit){
+      upd({...data,cekimler:data.cekimler.map(c=>c.id===form._edit?{...c,...entry,id:c.id}:c)});
+      showToast("Çekim güncellendi ✓");
+    } else {
+      upd({...data,cekimler:[entry,...data.cekimler]});
+      showToast("Çekim eklendi ✓");
+    }
+    closeModal();
+  }
+  function deleteCekim(id) { upd({...data,cekimler:data.cekimler.filter(c=>c.id!==id)}); showToast("Silindi"); if(selected?.id===id)setSelected(null); }
+  function updateDurum(id,durum) {
+    upd({...data,cekimler:data.cekimler.map(c=>c.id===id?{...c,durum}:c)});
+    setSelected(p=>p?.id===id?{...p,durum}:p);
+    showToast("Durum: "+durum);
+  }
+  function saveMüsteri() {
+    if(!form.ad||!form.ajansId)return;
+    if(form._edit) upd({...data,musteriler:data.musteriler.map(m=>m.id===form._edit?{...m,ad:form.ad,ajansId:form.ajansId}:m)});
+    else upd({...data,musteriler:[...data.musteriler,{id:uid(),ad:form.ad,ajansId:form.ajansId}]});
+    showToast("Kaydedildi ✓"); closeModal();
+  }
+  function saveAjans() {
+    if(!form.ad)return;
+    if(form._edit) upd({...data,ajanslar:data.ajanslar.map(a=>a.id===form._edit?{...a,ad:form.ad,renk:form.renk||G.cream}:a)});
+    else upd({...data,ajanslar:[...data.ajanslar,{id:uid(),ad:form.ad,renk:form.renk||G.cream}]});
+    showToast("Kaydedildi ✓"); closeModal();
+  }
+  function saveFiks() {
+    if(!form.ad||!form.tutar)return;
+    if(form._edit) upd({...data,fiksGiderler:data.fiksGiderler.map(g=>g.id===form._edit?{...g,ad:form.ad,tutar:parseFloat(form.tutar)}:g)});
+    else upd({...data,fiksGiderler:[...data.fiksGiderler,{id:uid(),ad:form.ad,tutar:parseFloat(form.tutar)}]});
+    showToast("Kaydedildi ✓"); closeModal();
+  }
+  function saveGider() {
+    if(!form.ad||!form.tutar||!form.date)return;
+    upd({...data,giderler:[{id:uid(),...form,tutar:parseFloat(form.tutar)},...data.giderler]});
+    showToast("Gider eklendi ✓"); closeModal();
+  }
+
+  // Calendar
+  function calDays() {
+    const y=calMonth.getFullYear(),m=calMonth.getMonth();
+    const first=new Date(y,m,1).getDay(), offset=(first+6)%7;
+    const days=[];
+    for(let i=0;i<offset;i++){const d=new Date(y,m,-offset+i+1);days.push({date:d.toISOString().split("T")[0],cur:false});}
+    const last=new Date(y,m+1,0).getDate();
+    for(let i=1;i<=last;i++)days.push({date:new Date(y,m,i).toISOString().split("T")[0],cur:true});
+    while(days.length%7!==0){const p=new Date(days[days.length-1].date);p.setDate(p.getDate()+1);days.push({date:p.toISOString().split("T")[0],cur:false});}
+    return days;
+  }
+
+  // ── Label helper ─────────────────────────────────────────────────────────
+  function Label({children}) {
+    return <div style={{fontSize:9,color:G.muted,marginBottom:4,letterSpacing:".1em",textTransform:"uppercase"}}>{children}</div>;
+  }
+
+  return (
+    <div style={{minHeight:"100vh",minHeight:"100dvh",background:G.bg,color:G.text,fontFamily:"'IBM Plex Mono',monospace",paddingBottom:"env(safe-area-inset-bottom)"}}>
+      <style>{CSS}</style>
+
+      {/* HEADER */}
+      <div style={{borderBottom:`1px solid ${G.border}`,padding:"14px 16px",display:"flex",alignItems:"center",justifyContent:"space-between",position:"sticky",top:0,background:G.bg,zIndex:50,paddingTop:"calc(14px + env(safe-area-inset-top))"}}>
+        <div>
+          <div className="pf" style={{fontSize:20,fontWeight:600,color:G.white}}>Prodüksiyon<span style={{color:G.cream}}>.</span></div>
+          <div style={{fontSize:9,color:G.muted,letterSpacing:".14em"}}>İŞ & PARA TAKİBİ</div>
+        </div>
+        <button className="btn btn-cream" onClick={()=>openModal("cekim")}>+ Çekim</button>
+      </div>
+
+      {/* NAV */}
+      <div style={{borderBottom:`1px solid ${G.border}`,padding:"0 8px",display:"flex",overflowX:"auto",WebkitOverflowScrolling:"touch"}}>
+        {[["dashboard","Dashboard"],["cekimler","Çekimler"],["takvim","Takvim"],["musteriler","Müşteriler"],["giderler","Giderler"]].map(([k,l])=>(
+          <button key={k} className={`nav-btn ${tab===k?"on":""}`} onClick={()=>setTab(k)}>{l}</button>
+        ))}
+      </div>
+
+      <div style={{padding:"16px",maxWidth:860,margin:"0 auto"}}>
+
+        {/* ══ DASHBOARD ══════════════════════════════════════════════════════ */}
+        {tab==="dashboard" && (
+          <div style={{display:"flex",flexDirection:"column",gap:14}}>
+            <div className="sec">{new Date().toLocaleDateString("tr-TR",{month:"long",year:"numeric"})} — Özet</div>
+            <div className="grid3">
+              {[
+                {l:"Toplam Ciro",v:tl(totalCiroAy),c:G.cream},
+                {l:"Tahsil",v:tl(odenenAy),c:"#86efac"},
+                {l:"Bekleyen",v:tl(bekleyenAy),c:"#fbbf24"},
+                {l:"Fiks Gider",v:tl(totalFiks),c:"#f87171"},
+                {l:"Ekstra Gider",v:tl(totalGiderAy),c:"#f87171"},
+                {l:"Net Kar",v:tl(netAy),c:netAy>=0?"#86efac":"#f87171"},
+              ].map(s=>(
+                <div key={s.l} className="card" style={{padding:"14px"}}>
+                  <div style={{fontSize:9,color:G.muted,letterSpacing:".1em",marginBottom:7}}>{s.l}</div>
+                  <div className="pf" style={{fontSize:17,color:s.c,fontWeight:600}}>{s.v}</div>
+                </div>
+              ))}
+            </div>
+
+            <div className="card">
+              <div className="sec">Yaklaşan Çekimler</div>
+              {upcomingCekimler.length===0 && <div style={{fontSize:12,color:G.muted}}>Planlanmış çekim yok</div>}
+              {upcomingCekimler.map(c=>{
+                const d=daysUntil(c.date);
+                return (
+                  <div key={c.id} className="row" style={{cursor:"pointer"}} onClick={()=>setSelected(c)}>
+                    <div>
+                      <div style={{fontSize:13,color:G.white,marginBottom:3}}>{getMusteriAd(c.musteriId)}</div>
+                      <div style={{fontSize:11,color:G.muted}}>{getAjansAd(getMusteriAjansId(c.musteriId))} · {fmtShort(c.date)}{c.konum?` · ${c.konum}`:""}</div>
+                    </div>
+                    <div style={{textAlign:"right",flexShrink:0}}>
+                      <div style={{fontSize:13,color:G.cream}}>{tl(c.ucret)}</div>
+                      <div style={{fontSize:10,marginTop:2,color:d<=1?"#fbbf24":G.muted}}>{d===0?"Bugün!":d<0?`${Math.abs(d)}g geçti`:`${d} gün`}</div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="card">
+              <div className="sec">Bekleyen Ödemeler</div>
+              {bekleyenOdeme.length===0 && <div style={{fontSize:12,color:G.muted}}>Bekleyen ödeme yok 🎉</div>}
+              {bekleyenOdeme.map(c=>(
+                <div key={c.id} className="row">
+                  <div>
+                    <div style={{fontSize:13,color:G.white,marginBottom:2}}>{getMusteriAd(c.musteriId)}</div>
+                    <div style={{fontSize:11,color:G.muted}}>{getAjansAd(getMusteriAjansId(c.musteriId))} · {c.durum}</div>
+                  </div>
+                  <div style={{display:"flex",alignItems:"center",gap:8,flexShrink:0}}>
+                    <div style={{fontSize:13,color:"#fbbf24"}}>{tl(c.ucret)}</div>
+                    <button className="btn btn-ghost btn-sm" onClick={()=>updateDurum(c.id,"Ödendi")}>✓</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid2">
+              {data.ajanslar.map(aj=>{
+                const ajCek=thisCek.filter(c=>getMusteriAjansId(c.musteriId)===aj.id);
+                const ajToplam=ajCek.reduce((s,c)=>s+(c.ucret||0),0);
+                const ajOdenen=ajCek.filter(c=>c.durum==="Ödendi").reduce((s,c)=>s+(c.ucret||0),0);
+                return (
+                  <div key={aj.id} className="card">
+                    <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12}}>
+                      <div style={{width:8,height:8,background:aj.renk,borderRadius:"50%"}}/>
+                      <div style={{fontSize:14,color:G.white}}>{aj.ad}</div>
+                    </div>
+                    {[["Çekim",ajCek.length+" adet",G.text],["Toplam",tl(ajToplam),G.cream],["Tahsil",tl(ajOdenen),"#86efac"]].map(([l,v,c])=>(
+                      <div key={l} style={{display:"flex",justifyContent:"space-between",fontSize:12,color:G.muted,marginBottom:5}}>
+                        <span>{l}</span><span style={{color:c}}>{v}</span>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ══ ÇEKİMLER ═══════════════════════════════════════════════════════ */}
+        {tab==="cekimler" && (
+          <div>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+              <div className="sec" style={{marginBottom:0}}>Tüm Çekimler ({data.cekimler.length})</div>
+              <button className="btn btn-cream" onClick={()=>openModal("cekim")}>+ Ekle</button>
+            </div>
+            {data.cekimler.length===0 && <div className="card" style={{color:G.muted,fontSize:12,textAlign:"center",padding:40}}>Henüz çekim yok.</div>}
+            {data.cekimler.sort((a,b)=>b.date.localeCompare(a.date)).map(c=>{
+              const ajId=getMusteriAjansId(c.musteriId);
+              return (
+                <div key={c.id} className="card" style={{marginBottom:8,cursor:"pointer"}} onClick={()=>setSelected(c)}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:10}}>
+                    <div style={{flex:1,minWidth:0}}>
+                      <div style={{display:"flex",alignItems:"center",gap:7,marginBottom:6,flexWrap:"wrap"}}>
+                        <span style={{fontSize:14,color:G.white}}>{getMusteriAd(c.musteriId)}</span>
+                        <span className="tag" style={{borderColor:getAjansRenk(ajId),color:getAjansRenk(ajId)}}>{getAjansAd(ajId)}</span>
+                        <span style={{display:"inline-block",fontSize:10,fontFamily:"IBM Plex Mono",padding:"2px 8px",background:(DURUM_COLORS[c.durum]||G.muted)+"22",color:DURUM_COLORS[c.durum]||G.muted,border:`1px solid ${(DURUM_COLORS[c.durum]||G.muted)}44`}}>{c.durum}</span>
+                      </div>
+                      <div style={{fontSize:11,color:G.muted,display:"flex",gap:12,flexWrap:"wrap"}}>
+                        <span>📅 {fmtDate(c.date)}</span>
+                        {c.konum&&<span>📍 {c.konum}</span>}
+                        {c.sure&&<span>⏱ {c.sure}s</span>}
+                        {c.teslimDate&&<span>🎬 {fmtShort(c.teslimDate)}</span>}
+                      </div>
+                    </div>
+                    <div style={{display:"flex",flexDirection:"column",alignItems:"flex-end",gap:8,flexShrink:0}}>
+                      <div className="pf" style={{fontSize:16,color:G.cream}}>{tl(c.ucret)}</div>
+                      <button className="btn-del" onClick={e=>{e.stopPropagation();deleteCekim(c.id);}}>×</button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* ══ TAKVİM ══════════════════════════════════════════════════════════ */}
+        {tab==="takvim" && (
+          <div>
+            <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14}}>
+              <button className="btn btn-ghost btn-sm" onClick={()=>setCalMonth(m=>{const d=new Date(m);d.setMonth(d.getMonth()-1);return d;})}>←</button>
+              <div className="pf" style={{fontSize:17,color:G.white,fontWeight:600}}>{calMonth.toLocaleDateString("tr-TR",{month:"long",year:"numeric"})}</div>
+              <button className="btn btn-ghost btn-sm" onClick={()=>setCalMonth(m=>{const d=new Date(m);d.setMonth(d.getMonth()+1);return d;})}>→</button>
+            </div>
+            <div style={{display:"flex",gap:14,marginBottom:12,flexWrap:"wrap"}}>
+              {[["#fbbf24","Çekim"],["#60a5fa","Teslim"],["#4ade80","Ödeme"]].map(([c,l])=>(
+                <div key={l} style={{display:"flex",alignItems:"center",gap:5,fontSize:10,color:G.muted}}>
+                  <div style={{width:8,height:8,borderRadius:"50%",background:c}}/>{l}
+                </div>
+              ))}
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:2,marginBottom:2}}>
+              {["Pt","Sa","Ça","Pe","Cu","Ct","Pz"].map(d=>(
+                <div key={d} style={{textAlign:"center",fontSize:9,color:G.muted,padding:"4px 0",letterSpacing:".04em"}}>{d}</div>
+              ))}
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:2}}>
+              {calDays().map(({date,cur})=>{
+                const cek=data.cekimler.filter(c=>c.date===date);
+                const tes=data.cekimler.filter(c=>c.teslimDate===date);
+                const ode=data.cekimler.filter(c=>c.odemeDate===date);
+                const isToday=date===todayStr();
+                return (
+                  <div key={date} className={`cal-day ${isToday?"tod":""} ${!cur?"dim":""}`}
+                    onClick={()=>{const first=[...cek,...tes,...ode][0];if(first)setSelected(first);}}>
+                    <div style={{fontSize:10,color:isToday?G.cream:G.muted,marginBottom:3,fontWeight:isToday?500:300}}>
+                      {parseInt(date.split("-")[2])}
+                    </div>
+                    <div style={{display:"flex",flexWrap:"wrap",gap:2}}>
+                      {cek.map(c=><span key={c.id} className="dot" style={{background:"#fbbf24"}}/>)}
+                      {tes.map(c=><span key={c.id} className="dot" style={{background:"#60a5fa"}}/>)}
+                      {ode.map(c=><span key={c.id} className="dot" style={{background:"#4ade80"}}/>)}
+                    </div>
+                    {cek.length>0&&<div style={{fontSize:7,color:G.muted,marginTop:2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{getMusteriAd(cek[0].musteriId)}</div>}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ══ MÜŞTERİLER ═════════════════════════════════════════════════════ */}
+        {tab==="musteriler" && (
+          <div style={{display:"flex",flexDirection:"column",gap:18}}>
+            <div>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+                <div className="sec" style={{marginBottom:0}}>Ajanslar</div>
+                <button className="btn btn-ghost btn-sm" onClick={()=>openModal("ajans")}>+ Ajans</button>
+              </div>
+              <div className="grid2">
+                {data.ajanslar.map(aj=>{
+                  const ajMs=data.musteriler.filter(m=>m.ajansId===aj.id);
+                  const ajToplam=data.cekimler.filter(c=>getMusteriAjansId(c.musteriId)===aj.id).reduce((s,c)=>s+(c.ucret||0),0);
+                  return (
+                    <div key={aj.id} className="card">
+                      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
+                        <div style={{display:"flex",alignItems:"center",gap:7}}>
+                          <div style={{width:10,height:10,background:aj.renk,borderRadius:"50%"}}/>
+                          <div style={{fontSize:14,color:G.white}}>{aj.ad}</div>
+                        </div>
+                        <button className="btn btn-ghost btn-sm" onClick={()=>openModal("ajans",{_edit:aj.id,ad:aj.ad,renk:aj.renk})}>Düzenle</button>
+                      </div>
+                      <div style={{fontSize:11,color:G.muted,marginBottom:8}}>{ajMs.length} müşteri · <span style={{color:G.cream}}>{tl(ajToplam)}</span></div>
+                      <div style={{display:"flex",flexWrap:"wrap",gap:4}}>
+                        {ajMs.map(m=><span key={m.id} className="tag" style={{borderColor:G.border2,color:G.muted,fontSize:9}}>{m.ad}</span>)}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            <div>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+                <div className="sec" style={{marginBottom:0}}>Müşteriler ({data.musteriler.length})</div>
+                <button className="btn btn-ghost btn-sm" onClick={()=>openModal("musteri")}>+ Müşteri</button>
+              </div>
+              {data.ajanslar.map(aj=>(
+                <div key={aj.id} style={{marginBottom:16}}>
+                  <div style={{fontSize:10,color:aj.renk,letterSpacing:".1em",marginBottom:8,display:"flex",alignItems:"center",gap:6}}>
+                    <div style={{width:6,height:6,background:aj.renk,borderRadius:"50%"}}/>{aj.ad.toUpperCase()}
+                  </div>
+                  {data.musteriler.filter(m=>m.ajansId===aj.id).map(m=>{
+                    const mCek=data.cekimler.filter(c=>c.musteriId===m.id);
+                    return (
+                      <div key={m.id} className="row">
+                        <div>
+                          <div style={{fontSize:13,color:G.white,marginBottom:2}}>{m.ad}</div>
+                          <div style={{fontSize:10,color:G.muted}}>{mCek.length} çekim · {tl(mCek.reduce((s,c)=>s+(c.ucret||0),0))}</div>
+                        </div>
+                        <div style={{display:"flex",gap:8,alignItems:"center"}}>
+                          <button className="btn btn-ghost btn-sm" onClick={()=>openModal("musteri",{_edit:m.id,ad:m.ad,ajansId:m.ajansId})}>Düzenle</button>
+                          <button className="btn-del" onClick={()=>{upd({...data,musteriler:data.musteriler.filter(x=>x.id!==m.id)});showToast("Silindi");}}>×</button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ══ GİDERLER ════════════════════════════════════════════════════════ */}
+        {tab==="giderler" && (
+          <div style={{display:"flex",flexDirection:"column",gap:14}}>
+            <div className="card">
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+                <div>
+                  <div className="sec" style={{marginBottom:2}}>Aylık Fiks Giderler</div>
+                  <div style={{fontSize:11,color:G.muted}}>Toplam: <span style={{color:"#f87171"}}>{tl(totalFiks)}</span></div>
+                </div>
+                <button className="btn btn-ghost btn-sm" onClick={()=>openModal("fiks")}>+ Ekle</button>
+              </div>
+              {data.fiksGiderler.map(g=>(
+                <div key={g.id} className="row">
+                  <span style={{fontSize:13,color:G.text}}>{g.ad}</span>
+                  <div style={{display:"flex",alignItems:"center",gap:10}}>
+                    <span style={{fontSize:13,color:"#f87171"}}>{tl(g.tutar)}</span>
+                    <button className="btn btn-ghost btn-sm" onClick={()=>openModal("fiks",{_edit:g.id,ad:g.ad,tutar:g.tutar})}>Düzenle</button>
+                    <button className="btn-del" onClick={()=>{upd({...data,fiksGiderler:data.fiksGiderler.filter(x=>x.id!==g.id)});showToast("Silindi");}}>×</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="card">
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+                <div>
+                  <div className="sec" style={{marginBottom:2}}>Ekstra Giderler</div>
+                  <div style={{fontSize:11,color:G.muted}}>Bu ay: <span style={{color:"#f87171"}}>{tl(totalGiderAy)}</span></div>
+                </div>
+                <button className="btn btn-ghost btn-sm" onClick={()=>openModal("gider")}>+ Ekle</button>
+              </div>
+              {data.giderler.length===0 && <div style={{fontSize:12,color:G.muted}}>Ekstra gider yok</div>}
+              {data.giderler.sort((a,b)=>b.date.localeCompare(a.date)).map(g=>(
+                <div key={g.id} className="row">
+                  <div>
+                    <div style={{fontSize:13,color:G.text,marginBottom:2}}>{g.ad}</div>
+                    <div style={{fontSize:10,color:G.muted}}>{fmtDate(g.date)}{g.notlar?` · ${g.notlar}`:""}</div>
+                  </div>
+                  <div style={{display:"flex",alignItems:"center",gap:10}}>
+                    <span style={{fontSize:13,color:"#f87171"}}>{tl(g.tutar)}</span>
+                    <button className="btn-del" onClick={()=>{upd({...data,giderler:data.giderler.filter(x=>x.id!==g.id)});showToast("Silindi");}}>×</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ══ MODALS ══════════════════════════════════════════════════════════ */}
+
+      {/* Çekim Modal */}
+      {modal==="cekim" && (
+        <div className="overlay" onClick={e=>e.target===e.currentTarget&&closeModal()}>
+          <div className="modal modal-lg">
+            <div className="pf" style={{fontSize:18,fontWeight:600,marginBottom:20,color:G.white}}>{form._edit?"Çekimi Düzenle":"Yeni Çekim"}<span style={{color:G.cream}}>.</span></div>
+            <div style={{display:"flex",flexDirection:"column",gap:12}}>
+              <div className="grid2" style={{gap:10}}>
+                <div><Label>Ajans</Label>
+                  <select value={form._ajansId||""} onChange={e=>{fld("_ajansId",e.target.value);fld("musteriId","");}}>
+                    <option value="">Ajans seç</option>
+                    {data.ajanslar.map(a=><option key={a.id} value={a.id}>{a.ad}</option>)}
+                  </select>
+                </div>
+                <div><Label>Müşteri *</Label>
+                  <select value={form.musteriId||""} onChange={e=>fld("musteriId",e.target.value)}>
+                    <option value="">Müşteri seç</option>
+                    {data.musteriler.filter(m=>!form._ajansId||m.ajansId===form._ajansId).map(m=><option key={m.id} value={m.id}>{m.ad}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div className="grid2" style={{gap:10}}>
+                <div><Label>Çekim Tarihi *</Label><input type="date" value={form.date||""} onChange={e=>fld("date",e.target.value)}/></div>
+                <div><Label>Teslim Tarihi</Label><input type="date" value={form.teslimDate||""} onChange={e=>fld("teslimDate",e.target.value)}/></div>
+              </div>
+              <div className="grid2" style={{gap:10}}>
+                <div><Label>Ödeme Beklenen</Label><input type="date" value={form.odemeDate||""} onChange={e=>fld("odemeDate",e.target.value)}/></div>
+                <div><Label>Ücret (₺) *</Label><input type="number" placeholder="0" value={form.ucret||""} onChange={e=>fld("ucret",e.target.value)}/></div>
+              </div>
+              <div className="grid2" style={{gap:10}}>
+                <div><Label>Konum</Label><input type="text" placeholder="Adres veya semt" value={form.konum||""} onChange={e=>fld("konum",e.target.value)}/></div>
+                <div><Label>Süre (saat)</Label><input type="number" placeholder="2" value={form.sure||""} onChange={e=>fld("sure",e.target.value)}/></div>
+              </div>
+              <div><Label>Ekipman</Label><input type="text" placeholder="Sony A7III, 50mm, Gimbal…" value={form.ekipmanText||""} onChange={e=>fld("ekipmanText",e.target.value)}/></div>
+              <div><Label>Notlar</Label><textarea placeholder="Brief, özel talepler…" value={form.notlar||""} onChange={e=>fld("notlar",e.target.value)} style={{height:60,resize:"vertical"}}/></div>
+              {form._edit && <div><Label>Durum</Label>
+                <select value={form.durum||"Planlandı"} onChange={e=>fld("durum",e.target.value)}>
+                  {DURUM_LABELS.map(d=><option key={d} value={d}>{d}</option>)}
+                </select>
+              </div>}
+            </div>
+            <div style={{display:"flex",gap:10,marginTop:20}}>
+              <button className="btn btn-ghost" style={{flex:1}} onClick={closeModal}>İptal</button>
+              <button className="btn btn-cream" style={{flex:2}} onClick={saveCekim}>Kaydet</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Müşteri Modal */}
+      {modal==="musteri" && (
+        <div className="overlay" onClick={e=>e.target===e.currentTarget&&closeModal()}>
+          <div className="modal">
+            <div className="pf" style={{fontSize:18,fontWeight:600,marginBottom:20,color:G.white}}>{form._edit?"Müşteri Düzenle":"Yeni Müşteri"}<span style={{color:G.cream}}>.</span></div>
+            <div style={{display:"flex",flexDirection:"column",gap:12}}>
+              <div><Label>Ajans *</Label>
+                <select value={form.ajansId||""} onChange={e=>fld("ajansId",e.target.value)}>
+                  <option value="">Ajans seç</option>
+                  {data.ajanslar.map(a=><option key={a.id} value={a.id}>{a.ad}</option>)}
+                </select>
+              </div>
+              <div><Label>Müşteri Adı *</Label><input type="text" placeholder="Müşteri adı" value={form.ad||""} onChange={e=>fld("ad",e.target.value)}/></div>
+            </div>
+            <div style={{display:"flex",gap:10,marginTop:20}}>
+              <button className="btn btn-ghost" style={{flex:1}} onClick={closeModal}>İptal</button>
+              <button className="btn btn-cream" style={{flex:2}} onClick={saveMüsteri}>Kaydet</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Ajans Modal */}
+      {modal==="ajans" && (
+        <div className="overlay" onClick={e=>e.target===e.currentTarget&&closeModal()}>
+          <div className="modal">
+            <div className="pf" style={{fontSize:18,fontWeight:600,marginBottom:20,color:G.white}}>{form._edit?"Ajans Düzenle":"Yeni Ajans"}<span style={{color:G.cream}}>.</span></div>
+            <div style={{display:"flex",flexDirection:"column",gap:12}}>
+              <div><Label>Ajans Adı *</Label><input type="text" placeholder="Ajans adı" value={form.ad||""} onChange={e=>fld("ad",e.target.value)}/></div>
+              <div><Label>Renk</Label><input type="color" value={form.renk||G.cream} onChange={e=>fld("renk",e.target.value)} style={{height:40,padding:"2px 4px",cursor:"pointer"}}/></div>
+            </div>
+            <div style={{display:"flex",gap:10,marginTop:20}}>
+              <button className="btn btn-ghost" style={{flex:1}} onClick={closeModal}>İptal</button>
+              <button className="btn btn-cream" style={{flex:2}} onClick={saveAjans}>Kaydet</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fiks Gider Modal */}
+      {modal==="fiks" && (
+        <div className="overlay" onClick={e=>e.target===e.currentTarget&&closeModal()}>
+          <div className="modal">
+            <div className="pf" style={{fontSize:18,fontWeight:600,marginBottom:20,color:G.white}}>{form._edit?"Fiks Gider Düzenle":"Yeni Fiks Gider"}<span style={{color:G.cream}}>.</span></div>
+            <div style={{display:"flex",flexDirection:"column",gap:12}}>
+              <div><Label>Açıklama *</Label><input type="text" placeholder="Adobe CC, kira payı…" value={form.ad||""} onChange={e=>fld("ad",e.target.value)}/></div>
+              <div><Label>Aylık Tutar (₺) *</Label><input type="number" placeholder="0" value={form.tutar||""} onChange={e=>fld("tutar",e.target.value)}/></div>
+            </div>
+            <div style={{display:"flex",gap:10,marginTop:20}}>
+              <button className="btn btn-ghost" style={{flex:1}} onClick={closeModal}>İptal</button>
+              <button className="btn btn-cream" style={{flex:2}} onClick={saveFiks}>Kaydet</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Ekstra Gider Modal */}
+      {modal==="gider" && (
+        <div className="overlay" onClick={e=>e.target===e.currentTarget&&closeModal()}>
+          <div className="modal">
+            <div className="pf" style={{fontSize:18,fontWeight:600,marginBottom:20,color:G.white}}>Ekstra Gider<span style={{color:G.cream}}>.</span></div>
+            <div style={{display:"flex",flexDirection:"column",gap:12}}>
+              <div><Label>Açıklama *</Label><input type="text" placeholder="Ekipman, ulaşım…" value={form.ad||""} onChange={e=>fld("ad",e.target.value)}/></div>
+              <div><Label>Tutar (₺) *</Label><input type="number" placeholder="0" value={form.tutar||""} onChange={e=>fld("tutar",e.target.value)}/></div>
+              <div><Label>Tarih *</Label><input type="date" value={form.date||""} onChange={e=>fld("date",e.target.value)}/></div>
+              <div><Label>Not</Label><input type="text" placeholder="İsteğe bağlı" value={form.notlar||""} onChange={e=>fld("notlar",e.target.value)}/></div>
+            </div>
+            <div style={{display:"flex",gap:10,marginTop:20}}>
+              <button className="btn btn-ghost" style={{flex:1}} onClick={closeModal}>İptal</button>
+              <button className="btn btn-cream" style={{flex:2}} onClick={saveGider}>Kaydet</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ══ DETAIL: ÇEKİM ═══════════════════════════════════════════════════ */}
+      {selected && (
+        <div className="overlay" onClick={e=>e.target===e.currentTarget&&setSelected(null)}>
+          <div className="modal modal-lg">
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:20}}>
+              <div>
+                <div className="pf" style={{fontSize:20,fontWeight:600,color:G.white,marginBottom:4}}>{getMusteriAd(selected.musteriId)}</div>
+                <div style={{fontSize:12,color:G.muted}}>{getAjansAd(getMusteriAjansId(selected.musteriId))} · {fmtDate(selected.date)}</div>
+              </div>
+              <button className="btn-del" style={{fontSize:22}} onClick={()=>setSelected(null)}>×</button>
+            </div>
+            <div style={{marginBottom:20}}>
+              <div className="sec">Durum Güncelle</div>
+              <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+                {DURUM_LABELS.map(d=>(
+                  <button key={d} className="btn" style={{padding:"6px 10px",fontSize:10,background:selected.durum===d?DURUM_COLORS[d]:"transparent",border:`1px solid ${DURUM_COLORS[d]}`,color:selected.durum===d?"#0f0f0d":DURUM_COLORS[d],fontFamily:"IBM Plex Mono"}} onClick={()=>updateDurum(selected.id,d)}>{d}</button>
+                ))}
+              </div>
+            </div>
+            <div className="grid2" style={{gap:14,marginBottom:16}}>
+              {[{l:"Ücret",v:tl(selected.ucret),c:G.cream},{l:"Süre",v:selected.sure?`${selected.sure} saat`:"—"},{l:"Konum",v:selected.konum||"—"},{l:"Teslim",v:fmtDate(selected.teslimDate)},{l:"Ödeme Tarihi",v:fmtDate(selected.odemeDate)}].map(r=>(
+                <div key={r.l}>
+                  <div style={{fontSize:9,color:G.muted,letterSpacing:".1em",marginBottom:4}}>{r.l.toUpperCase()}</div>
+                  <div style={{fontSize:14,color:r.c||G.text}}>{r.v}</div>
+                </div>
+              ))}
+            </div>
+            {selected.ekipmanText && <div style={{marginBottom:14}}><div className="sec">Ekipman</div><div style={{fontSize:12,color:G.text}}>{selected.ekipmanText}</div></div>}
+            {selected.notlar && <div style={{marginBottom:14}}><div className="sec">Notlar</div><div style={{fontSize:12,color:G.text,fontStyle:"italic"}}>{selected.notlar}</div></div>}
+            <div style={{display:"flex",gap:10,marginTop:20}}>
+              <button className="btn btn-ghost" style={{flex:1}} onClick={()=>{setSelected(null);openModal("cekim",{...selected,_edit:selected.id,_ajansId:getMusteriAjansId(selected.musteriId)});}}>Düzenle</button>
+              <button className="btn" style={{flex:1,background:"none",border:"1px solid #ef444466",color:"#f87171",fontFamily:"IBM Plex Mono",fontSize:11,cursor:"pointer"}} onClick={()=>deleteCekim(selected.id)}>Sil</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}
+
+function Label({children}) {
+  return React.createElement("div",{style:{fontSize:9,color:"#7a7770",marginBottom:4,letterSpacing:".1em",textTransform:"uppercase"}},children);
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));
+
+if("serviceWorker" in navigator){
+  navigator.serviceWorker.register("sw.js").catch(()=>{});
+}
+</script>
+</body>
+</html>
